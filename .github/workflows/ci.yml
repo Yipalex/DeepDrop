@@ -1,0 +1,24 @@
+name: macOS
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: macos-15
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Run Swift tests
+        run: swift test
+      - name: Assemble and verify the application
+        run: |
+          bash build.sh --release
+          plutil -lint DeepDrop.app/Contents/Info.plist
+          test -s DeepDrop.app/Contents/Resources/AppIcon.icns
+          codesign --verify --strict DeepDrop.app
