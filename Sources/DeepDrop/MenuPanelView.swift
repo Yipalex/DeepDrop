@@ -58,8 +58,8 @@ final class Target: NSView {
   }
 }
 
-func floating(_ frame: CGRect, manager: MenuController, glass: Bool) -> NSPanel {
-  let w = NSPanel(
+func floating(_ frame: CGRect, manager: MenuController) -> NSPanel {
+  let w = FolderSearchPanel(
     contentRect: frame, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered,
     defer: false)
   w.isOpaque = false
@@ -68,38 +68,49 @@ func floating(_ frame: CGRect, manager: MenuController, glass: Bool) -> NSPanel 
   w.isReleasedWhenClosed = false
   w.hidesOnDeactivate = false
   w.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary]
-  w.hasShadow = glass
+  w.hasShadow = false
   w.animationBehavior = .none
   let view = Target(frame: CGRect(origin: .zero, size: frame.size))
   view.manager = manager
   view.wantsLayer = true
   w.contentView = view
-  if glass {
-    let blur = NSVisualEffectView(frame: view.bounds)
-    blur.material = .hudWindow
-    blur.appearance = NSAppearance(named: .darkAqua)
-    blur.blendingMode = .behindWindow
-    blur.state = .active
-    blur.autoresizingMask = [.width, .height]
-    blur.wantsLayer = true
-    blur.layer?.cornerRadius = 12
-    blur.layer?.cornerCurve = .continuous
-    blur.layer?.masksToBounds = true
-    blur.layer?.borderColor = NSColor.white.withAlphaComponent(0.28).cgColor
-    blur.layer?.borderWidth = 0.75
-    view.addSubview(blur)
-  }
   return w
 }
 
 let rh = Config.rowHeight
 final class Column {
   let folder: URL
-  let entries: [Entry]
+  let allEntries: [Entry]
+  private(set) var entries: [Entry]
+  var query = ""
+  var counts = [String: Int]()
+  private var counting = [Operation]()
+  private var filtering: Operation?
+  private static let searchQueue: OperationQueue = {
+    let q = OperationQueue()
+    q.maxConcurrentOperationCount = 2
+    q.qualityOfService = .userInitiated
+    return q
+  }()
+  let originBox: CGRect?
+  let originalBox: CGRect
+  func canTarget(_ point: CGPoint) -> Bool {
+    guard !unavailable else { return false }
+    // When filtering under the pointer, the unused space is not a drop target.
+    return query.isEmpty || !panel.frame.contains(point)
+      || point.y >= panel.frame.maxY - LiquidGlass.header - 10 - rh * CGFloat(count)
+  }
+  var unavailable: Bool { filtering != nil || (!leaf && entries.isEmpty) }
+  var searchPanel: FolderSearchPanel? { leaf ? nil : panel as? FolderSearchPanel }
   let panel: NSPanel
-  var surface: NSView { panel.contentView!.subviews[0] }
-  let count: Int
-  var leaf: Bool { entries.first?.folder != true }
+  let bridge: NSPanel?
+  let anchorY: CGFloat
+  weak var manager: MenuController?
+  func contains(_ point: CGPoint) -> Bool {
+    panel.frame.contains(point) || bridge?.frame.contains(point) == true
+  }
+  private(set) var count: Int
+  var leaf: Bool { allEntries.first?.folder != true }
   var offset = 0
   var aimOrigin = CGPoint.zero
   var aimTime = Date.distantPast
@@ -116,51 +127,118 @@ final class Column {
   ) {
     preview = manager.browsing
     folder = url
+    allEntries = list
     entries = list
     self.screen = screen
-    count = min(Config.maxVisibleRows, list.count, Int((screen.height - 40) / rh))
+    count = min(Config.maxVisibleRows, list.count, max(1, Int((screen.height - 70) / rh)))
     let folders = list.first?.folder == true
     let font = NSFont.systemFont(ofSize: Config.fontSize)
     let width =
       list.prefix(80).map {
         ($0.name as NSString).size(withAttributes: [.font: font]).width
       }.max() ?? 0
-    let w = ceil(min(322, max(folders ? 162 : 246, width + (folders ? 70 : 110))))
-    let h = CGFloat(max(count, 1)) * rh + 8
-    left = leftward ? anchor.minX - w >= screen.minX : anchor.maxX + w > screen.maxX
-    let x = left ? anchor.minX - w : anchor.maxX
-    let y = anchor.midY + rh / 2 + 4 - h
-    let box = CGRect(
-      x: max(screen.minX, min(x, screen.maxX - w)), y: max(screen.minY, min(y, screen.maxY - h)),
-      width: w, height: h)
-    panel = floating(box, manager: manager, glass: true)
+    let w = ceil(min(322, max(folders ? 224 : 246, width + (folders ? 106 : 110))))
+    let h = CGFloat(max(count, 1)) * rh + 10 + LiquidGlass.header
+    self.manager = manager
+    anchorY = anchor.midY
+    let first = manager.columns.isEmpty
+    let layout = LiquidGlass.layout(
+      anchor: anchor, size: CGSize(width: w, height: h), screen: screen,
+      preferLeft: leftward, child: true)
+    originalBox = layout.box
+    originBox = first && layout.bridge != nil ? anchor : nil
+    left = layout.left
+    panel = floating(layout.box, manager: manager)
+    bridge = layout.bridge.map { floating($0, manager: manager) }
     canvas.column = self
-    canvas.frame = surface.bounds
+    canvas.frame = panel.contentView!.bounds
     canvas.autoresizingMask = [.width, .height]
-    surface.addSubview(canvas)
-    panel.alphaValue = 0
+    canvas.wantsLayer = true
+    panel.contentView!.addSubview(canvas)
+    if !manager.demo { searchPanel?.prepare(self) }
+  }
+  func present() {
+    bridge?.orderFrontRegardless()
     panel.orderFrontRegardless()
-    trace("column \(url.lastPathComponent) \(panel.frame)")
-    if !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
-      let a = CABasicAnimation(keyPath: "transform.scale")
-      a.fromValue = Config.menuAppearScaleFrom
-      a.toValue = 1
-      a.duration = Config.menuAppearDuration
-      surface.layer?.add(a, forKey: "scale")
-    }
-    NSAnimationContext.runAnimationGroup { ctx in
-      ctx.duration = Config.menuAppearDuration
-      panel.animator().alphaValue = 1
+    if originBox != nil { searchPanel?.focusSearch() }
+    updateCounts()
+    trace("column \(folder.lastPathComponent) \(panel.frame)")
+  }
+  func updateCounts() {
+    counting.forEach { $0.cancel() }
+    counting.removeAll()
+    guard !leaf, let manager else { return }
+    for entry in entries.dropFirst(offset).prefix(count) where counts[entry.name] == nil {
+      counting.append(
+        manager.counts.schedule(entry.url(in: folder)) { [weak self] value in
+          self?.counts[entry.name] = value
+          self?.rebuild()
+        })
     }
   }
+
+  func filter(_ text: String) {
+    guard !leaf, let manager, manager.active,
+      let depth = manager.columns.firstIndex(where: { $0 === self })
+    else { return }
+    manager.serial += 1
+    manager.trim(depth + 1)
+    filtering?.cancel()
+    filtering = nil
+    query = text
+    selected = nil
+    aimTime = .distantPast
+    if text.isEmpty {
+      apply(allEntries)
+      return
+    }
+    let task = BlockOperation()
+    filtering = task
+    rebuild()
+    task.addExecutionBlock { [weak self, weak task, allEntries] in
+      guard let task else { return }
+      var matches = [Entry]()
+      for entry in allEntries {
+        if task.isCancelled { return }
+        if FolderSearch.matches(entry.name, query: text) { matches.append(entry) }
+      }
+      DispatchQueue.main.async { [weak self] in
+        guard let self, self.filtering === task, !task.isCancelled else { return }
+        self.filtering = nil
+        self.apply(matches)
+      }
+    }
+    Self.searchQueue.addOperation(task)
+  }
+
+  private func apply(_ matches: [Entry]) {
+    entries = matches
+    count = min(Config.maxVisibleRows, entries.count, max(1, Int((screen.height - 70) / rh)))
+    offset = 0
+    var frame = originalBox
+    frame.size.height = CGFloat(max(count, 1)) * rh + 10 + LiquidGlass.header
+    frame.origin.y = min(originalBox.maxY - frame.height, anchorY - rh / 2 - 5)
+    let pointer = NSEvent.mouseLocation
+    if originalBox.contains(pointer) && !frame.contains(pointer) { frame = originalBox }
+    panel.setFrame(frame, display: true)
+    manager?.refreshGlass()
+    updateCounts()
+    rebuild()
+  }
+
   func rowRect(_ index: Int) -> CGRect {
     CGRect(
-      x: 4, y: panel.frame.height - 4 - rh * CGFloat(index + 1), width: panel.frame.width - 8,
+      x: 4, y: panel.frame.height - LiquidGlass.header - 5 - rh * CGFloat(index + 1),
+      width: panel.frame.width - 8,
       height: rh)
   }
   func index(_ p: CGPoint) -> Int? {
-    guard !leaf else { return nil }
-    return max(0, min(count - 1, Int((panel.frame.maxY - p.y - 4) / rh))) + offset
+    guard !leaf, canTarget(p), panel.frame.contains(p), p.y <= panel.frame.maxY - LiquidGlass.header
+    else {
+      return nil
+    }
+    return max(0, min(count - 1, Int((panel.frame.maxY - p.y - LiquidGlass.header - 5) / rh)))
+      + offset
   }
   func highlight(_ index: Int?, dim: Bool = false) {
     if selected == index && dimmed == dim { return }
@@ -178,7 +256,8 @@ final class Column {
     f.size.height += rh
     f.origin.y = max(screen.minY, f.origin.y - rh)
     panel.setFrame(f, display: true)
-    canvas.frame = surface.bounds
+    canvas.frame = panel.contentView!.bounds
+    manager?.refreshGlass()
     rebuild()
     if !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
       let a = CASpringAnimation(keyPath: "transform.translation.y")
@@ -195,14 +274,20 @@ final class Column {
     canvas.confirmation = name
     canvas.setNeedsDisplay(rowRect(0))
   }
-  func hide(_ delay: Double = 0) {
+  func hide(animated: Bool) {
+    filtering?.cancel()
+    counting.forEach { $0.cancel() }
+    bridge?.orderOut(nil)
     panel.ignoresMouseEvents = true
-    DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [panel] in
-      NSAnimationContext.runAnimationGroup(
-        { ctx in
-          ctx.duration = Config.dismissDuration
-          panel.animator().alphaValue = 0
-        }, completionHandler: { panel.orderOut(nil) })
+    guard animated else {
+      panel.orderOut(nil)
+      return
     }
+    let panel = self.panel
+    NSAnimationContext.runAnimationGroup(
+      { ctx in
+        ctx.duration = Config.dismissDuration
+        panel.animator().alphaValue = 0
+      }, completionHandler: { panel.orderOut(nil) })
   }
 }

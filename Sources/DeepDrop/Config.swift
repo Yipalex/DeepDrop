@@ -4,14 +4,9 @@ import Foundation
 /// All timing and visual constants in one place — tweak here to match the video.
 enum Config {
   // MARK: - Animation
-  /// Menu fade-in + scale duration (s)
-  static let menuAppearDuration: TimeInterval = 0.15
-  /// Scale from which menus spring in
-  static let menuAppearScaleFrom: CGFloat = 0.96
+  static let menuAppearDuration: TimeInterval = 0.29
   /// Dwell time before a hovered folder expands its submenu (s)
   static let submenuDwellDelay: TimeInterval = 0.12
-  /// Stagger between level dismissals (s)
-  static let dismissStagger: TimeInterval = 0.04
   /// Each level dismiss duration (s)
   static let dismissDuration: TimeInterval = 0.15
   /// Spring animation for placeholder row insertion

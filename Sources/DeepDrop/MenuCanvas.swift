@@ -73,6 +73,36 @@ final class MenuCanvas: NSView {
   }
   override func draw(_ dirtyRect: NSRect) {
     guard let c = column else { return }
+    let top = bounds.maxY - 21
+    SmallIcon.folder.draw(in: CGRect(x: 12, y: top, width: 15, height: 15))
+    (c.folder.lastPathComponent as NSString).draw(
+      in: CGRect(x: 34, y: top - 1, width: bounds.width - (c.leaf ? 46 : 140), height: 17),
+      withAttributes: [
+        .font: NSFont.systemFont(ofSize: 12, weight: .medium),
+        .foregroundColor: NSColor.white.withAlphaComponent(0.68), .paragraphStyle: Self.paragraph,
+      ])
+    if !c.leaf && c.query.isEmpty && c.searchPanel?.field.currentEditor()?.string.isEmpty != false {
+      let hint = "输入查找" as NSString
+      let attr: [NSAttributedString.Key: Any] = [
+        .font: NSFont.systemFont(ofSize: 11),
+        .foregroundColor: NSColor.white.withAlphaComponent(0.58),
+      ]
+      hint.draw(
+        at: CGPoint(x: bounds.maxX - 14 - hint.size(withAttributes: attr).width, y: top),
+        withAttributes: attr)
+    }
+    if c.unavailable {
+      let message = (c.entries.isEmpty ? "未找到文件夹" : "正在查找…") as NSString
+      let attr: [NSAttributedString.Key: Any] = [
+        .font: NSFont.systemFont(ofSize: 12),
+        .foregroundColor: NSColor.white.withAlphaComponent(0.75),
+      ]
+      message.draw(
+        at: CGPoint(
+          x: bounds.midX - message.size(withAttributes: attr).width / 2, y: c.rowRect(0).midY - 8),
+        withAttributes: attr)
+      return
+    }
     let extra = c.inserted ? 1 : 0
     for slot in 0..<max(1, c.count + extra) {
       let r = c.rowRect(slot)
@@ -112,9 +142,25 @@ final class MenuCanvas: NSView {
         .foregroundColor: NSColor.white.withAlphaComponent(selected ? 0.92 : 0.62),
       ]
       let size = trailing.size(withAttributes: secondary)
-      let right = r.maxX - 10 - size.width
+      var right = r.maxX - 10 - size.width
       trailing.draw(
         at: NSPoint(x: right, y: round(r.midY - size.height / 2)), withAttributes: secondary)
+      if folder, let value = c.counts[c.entries[index].name], value > 0 {
+        let label = String(value) as NSString
+        let attr: [NSAttributedString.Key: Any] = [
+          .font: NSFont.monospacedDigitSystemFont(ofSize: 11, weight: .medium),
+          .foregroundColor: NSColor.white.withAlphaComponent(selected ? 0.97 : 0.74),
+        ]
+        let sz = label.size(withAttributes: attr)
+        let w = max(19, ceil(sz.width) + 11)
+        right -= w + 8
+        let capsule = CGRect(x: right, y: r.midY - 8, width: w, height: 16)
+        NSColor.white.withAlphaComponent(selected ? 0.19 : 0.11).setFill()
+        NSBezierPath(roundedRect: capsule, xRadius: 8, yRadius: 8).fill()
+        label.draw(
+          at: CGPoint(x: capsule.midX - sz.width / 2, y: round(r.midY - sz.height / 2)),
+          withAttributes: attr)
+      }
       let name = (first ? (confirmation ?? "") : c.entries[index].name) as NSString
       let x = r.minX + 30
       name.draw(

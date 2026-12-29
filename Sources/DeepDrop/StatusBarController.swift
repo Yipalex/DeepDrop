@@ -50,7 +50,7 @@ final class StatusBarController: NSObject, NSMenuDelegate {
       loginButton = login
       login.state = isLaunchAtLoginEnabled ? .on : .off
       let access = NSButton(
-        title: "管理权限…", target: self, action: #selector(openAccessibilitySettings))
+        title: "管理权限…", target: self, action: #selector(showPermissions))
       let demo = NSButton(title: "演示", target: self, action: #selector(runDemo))
       let exit = NSButton(title: "退出 DeepDrop", target: self, action: #selector(quit))
       let buttons = NSStackView(views: [access, demo, exit])
@@ -124,7 +124,7 @@ final class StatusBarController: NSObject, NSMenuDelegate {
     // Accessibility status
     let axItem = NSMenuItem(
       title: accessibilityStatusTitle(),
-      action: #selector(openAccessibilitySettings),
+      action: #selector(showPermissions),
       keyEquivalent: "")
     axItem.target = self
     menu.addItem(axItem)
@@ -173,13 +173,9 @@ final class StatusBarController: NSObject, NSMenuDelegate {
     }
   }
 
-  @objc private func openAccessibilitySettings() {
-    if !FinderAccess.allowed() { FinderAccess.allowed(prompt: true) }
-    if let url = URL(
-      string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility")
-    {
-      NSWorkspace.shared.open(url)
-    }
+  @objc private func showPermissions() {
+    settings?.orderOut(nil)
+    appDelegate?.guide.show()
   }
 
   @objc private func toggleLaunchAtLogin() {
