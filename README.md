@@ -16,7 +16,7 @@
 
 [下载最新版](https://github.com/Yipalex/DeepDrop/releases/latest) · [观看高清演示](docs/DeepDrop.mp4) · [下载与安装](#安装) · [参与开发](CONTRIBUTING.md)
 
-演示动画使用虚构的目录和文件。DeepDrop 使用 Swift 和 AppKit 开发，运行时不需要联网或登录账号。
+演示动画使用虚构的目录和文件。DeepDrop 使用 Swift 和 AppKit 开发，拖放和预览可离线使用，无需登录。自动更新会连接 GitHub 和发布文件的下载服务。
 
 新版菜单会从选中行向外展开，相邻层级由一段弧形磨砂玻璃连接。将文件松放在连接处会投放到对应的子文件夹。参见[新版演示片制作方法](docs/Film.md)。
 
@@ -42,6 +42,8 @@
 ## 安装
 
 最低部署目标为 macOS 13。在 Apple Silicon、macOS 27.3.1 上构建和测试。
+
+**自动更新**　Apple 芯片版本从 1.6.0 起内置 [Sparkle](https://sparkle-project.org/)。从 1.5 或更早版本升级时，需手动安装一次。之后默认约每 6 小时检查 GitHub 稳定版，后台下载并验证更新，通常在正常退出时安装。也可从菜单栏选择「检查更新…」，或在设置里关闭自动检查与下载。系统安全或写入权限提示仍需本人处理。更新器不上传你的文件名、目录或文件内容。
 
 **直接下载**　前往 [GitHub Releases](https://github.com/Yipalex/DeepDrop/releases/latest)，下载适用于 Apple Silicon 的 arm64 ZIP。退出旧版，解压并将 DeepDrop.app 移至「应用程序」。公开安装包为临时签名，未经 Apple 公证，macOS 可能阻止首次启动。更新后可能需要重新授权。
 

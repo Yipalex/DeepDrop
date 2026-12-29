@@ -9,8 +9,14 @@ final class DragMonitor {
   var baseline: Int?
   var finder: pid_t = 0
   var looking = false
-  var candidate: URL?
-  var since = Date()
+  var candidate: URL? {
+    didSet {
+      pendingHover?.cancel()
+      pendingHover = nil
+    }
+  }
+  private var candidateRect = CGRect.zero
+  private var pendingHover: DispatchWorkItem?
   var previous = CGPoint.zero
   var lastCheck = Date.distantPast
   init(_ menu: MenuController) {
@@ -71,6 +77,7 @@ final class DragMonitor {
     }
     self.timer = t
     RunLoop.main.add(t, forMode: .common)
+    tick()
   }
   func stop() {
     if let escape {
@@ -106,30 +113,43 @@ final class DragMonitor {
       return
     }
     if menu.browsing && menu.pressed { return }
+    // Reuse the Finder hit while dwelling. Never poll AX on every animation frame.
+    if candidate != nil {
+      if candidateRect.contains(p) { return }
+      candidate = nil
+    }
     guard !looking, let top = NSScreen.screens.first?.frame.height else { return }
     if p == previous && candidate == nil && Date().timeIntervalSince(lastCheck) < 0.2 { return }
     previous = p
     lastCheck = Date()
     looking = true
     let token = menu.session
+    let started = DispatchTime.now()
     ax.async { [finder] in
       let match = folderAt(p, top: top, finder: finder)
       DispatchQueue.main.async {
         self.looking = false
-        guard self.menu.active, self.menu.session == token else { return }
+        guard self.timer != nil, self.menu.active, self.menu.session == token,
+          !self.menu.inside(NSEvent.mouseLocation) else { return }
         guard let (url, rect) = match, rect.insetBy(dx: -3, dy: -3).contains(NSEvent.mouseLocation),
           !self.menu.files.contains(where: { $0.path == url.path })
         else {
           self.candidate = nil
           return
         }
-        if self.candidate != url {
-          self.candidate = url
-          self.since = Date()
-        }
-        if Date().timeIntervalSince(self.since) >= Config.originHoverDelay {
+        self.candidate = url
+        self.candidateRect = rect.insetBy(dx: -3, dy: -3)
+        let work = DispatchWorkItem { [weak self = self] in
+          guard let self, self.menu.active, self.menu.session == token, self.candidate == url else { return }
+          self.candidate = nil
+          let point = NSEvent.mouseLocation
+          guard self.candidateRect.contains(point), !self.menu.inside(point),
+            self.menu.browsing ? NSEvent.modifierFlags.contains(.option) : NSEvent.pressedMouseButtons & 1 != 0
+          else { return }
           self.menu.open(url, at: rect)
         }
+        self.pendingHover = work
+        DispatchQueue.main.asyncAfter(deadline: started + Config.originHoverDelay, execute: work)
       }
     }
   }

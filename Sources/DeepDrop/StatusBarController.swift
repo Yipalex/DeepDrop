@@ -12,6 +12,31 @@ final class StatusBarController: NSObject, NSMenuDelegate {
   private var statusItem: NSStatusItem?
   private static let hiddenKey = "hideMenuBarIcon"
   private var settings: NSPanel?
+  var hasVisibleIcon: Bool { statusItem?.isVisible == true }
+  private var pendingVersion: String?
+  private weak var checkItem: NSMenuItem?
+  private weak var checkButton: NSButton?
+  func showUpdate(_ version: String?) {
+    pendingVersion = version
+    statusItem?.button?.title = version == nil ? "" : "•"
+    statusItem?.button?.imagePosition = version == nil ? .imageOnly : .imageLeading
+    statusItem?.length = version == nil ? NSStatusItem.squareLength : NSStatusItem.variableLength
+    checkItem?.title = version.map { "更新至 \($0)…" } ?? "检查更新…"
+    checkButton?.title = version == nil ? "检查更新…" : "查看更新…"
+  }
+
+  private weak var updateButton: NSButton?
+  @objc func validateMenuItem(_ item: NSMenuItem) -> Bool {
+    if item.action == #selector(checkUpdates) { return appDelegate?.updates.canCheck == true }
+    return true
+  }
+  @objc private func toggleUpdates(_ button: NSButton) {
+    appDelegate?.updates.automatic = button.state == .on
+  }
+  @objc private func checkUpdates() {
+    appDelegate?.updates.check()
+  }
+
   private weak var loginButton: NSButton?
   private var visibilityButton: NSButton?
   private var showsIcon: Bool { !UserDefaults.standard.bool(forKey: Self.hiddenKey) }
@@ -32,7 +57,7 @@ final class StatusBarController: NSObject, NSMenuDelegate {
   @objc func showSettings() {
     if settings == nil {
       let panel = NSPanel(
-        contentRect: NSRect(x: 0, y: 0, width: 390, height: 212),
+        contentRect: NSRect(x: 0, y: 0, width: 390, height: 308),
         styleMask: [.titled, .closable], backing: .buffered, defer: false)
       panel.title = "DeepDrop 设置"
       panel.isReleasedWhenClosed = false
@@ -53,9 +78,30 @@ final class StatusBarController: NSObject, NSMenuDelegate {
         title: "管理权限…", target: self, action: #selector(showPermissions))
       let demo = NSButton(title: "演示", target: self, action: #selector(runDemo))
       let exit = NSButton(title: "退出 DeepDrop", target: self, action: #selector(quit))
+      let automatic = NSButton(checkboxWithTitle: "自动检查并下载更新", target: self,
+        action: #selector(toggleUpdates(_:)))
+      #if !arch(arm64)
+      automatic.isEnabled = false
+      #endif
+      updateButton = automatic
+      let check = NSButton(title: "检查更新…", target: self, action: #selector(checkUpdates))
+      #if !arch(arm64)
+      check.isEnabled = false
+      #endif
+      checkButton = check
+      showUpdate(pendingVersion)
+      let updates = NSStackView(views: [automatic, check])
+      updates.spacing = 16
+      #if arch(arm64)
+      let detail = NSTextField(labelWithString: "后台验证更新，退出 DeepDrop 时安装。")
+      #else
+      let detail = NSTextField(labelWithString: "当前更新包仅适用于 Apple 芯片。")
+      #endif
+      detail.font = .systemFont(ofSize: 12)
+      detail.textColor = .secondaryLabelColor
       let buttons = NSStackView(views: [access, demo, exit])
       buttons.spacing = 8
-      let stack = NSStackView(views: [icon, help, login, buttons])
+      let stack = NSStackView(views: [icon, help, login, updates, detail, buttons])
       stack.orientation = .vertical
       stack.alignment = .leading
       stack.spacing = 15
@@ -67,6 +113,7 @@ final class StatusBarController: NSObject, NSMenuDelegate {
       ])
       settings = panel
     }
+    updateButton?.state = appDelegate?.updates.automatic == true ? .on : .off
     visibilityButton?.state = showsIcon ? .on : .off
     NSApp.activate(ignoringOtherApps: true)
     settings?.makeKeyAndOrderFront(nil)
@@ -115,6 +162,7 @@ final class StatusBarController: NSObject, NSMenuDelegate {
     let menu = NSMenu()
     menu.delegate = self
     statusItem?.menu = menu
+    showUpdate(pendingVersion)
   }
   private func populate(_ menu: NSMenu) {
     menu.addItem(withTitle: "DeepDrop", action: nil, keyEquivalent: "").isEnabled = false
@@ -136,6 +184,11 @@ final class StatusBarController: NSObject, NSMenuDelegate {
     let preferences = NSMenuItem(title: "设置…", action: #selector(showSettings), keyEquivalent: ",")
     preferences.target = self
     menu.addItem(preferences)
+    let check = NSMenuItem(title: "检查更新…", action: #selector(checkUpdates), keyEquivalent: "")
+    check.target = self
+    checkItem = check
+    showUpdate(pendingVersion)
+    menu.addItem(check)
     // Launch at login
     let launchItem = NSMenuItem(
       title: "登录时启动",

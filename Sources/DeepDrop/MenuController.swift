@@ -212,8 +212,8 @@ final class MenuController {
     c.aimTime = Date()
     c.highlight(i)
     let token = serial
-    DispatchQueue.main.asyncAfter(deadline: .now() + Config.submenuDwellDelay) { [weak self] in
-      guard let self, self.active, self.serial == token else { return }
+    DispatchQueue.main.asyncAfter(deadline: .now() + Config.submenuDwellDelay) { [weak self, weak c] in
+      guard let self, let c, self.active, self.serial == token, c.selected == i else { return }
       let anchor = c.panel.convertToScreen(c.rowRect(i - c.offset).insetBy(dx: -4, dy: 0))
       self.load(
         c.entries[i].url(in: c.folder), anchor: anchor, left: c.left, screen: c.screen, depth: k + 1

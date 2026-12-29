@@ -168,11 +168,12 @@ final class Column {
     counting.forEach { $0.cancel() }
     counting.removeAll()
     guard !leaf, let manager else { return }
-    for entry in entries.dropFirst(offset).prefix(count) where counts[entry.name] == nil {
+    for (row, entry) in entries.dropFirst(offset).prefix(count).enumerated() where counts[entry.name] == nil {
       counting.append(
         manager.counts.schedule(entry.url(in: folder)) { [weak self] value in
-          self?.counts[entry.name] = value
-          self?.rebuild()
+          guard let self else { return }
+          self.counts[entry.name] = value
+          self.canvas.setNeedsDisplay(self.rowRect(row))
         })
     }
   }

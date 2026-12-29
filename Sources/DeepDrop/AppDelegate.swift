@@ -1,6 +1,7 @@
 import Cocoa
 
 final class AppDelegate: NSObject, NSApplicationDelegate {
+  lazy var updates = AppUpdates()
   var status: StatusBarController?
   var drag: DragMonitor?
   let menu = MenuController()
@@ -13,6 +14,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
       return
     }
     status = StatusBarController(appDelegate: self)
+    updates.status = status
+    updates.start()
     drag = DragMonitor(menu)
     if args.contains("--permissions")
       || !UserDefaults.standard.bool(forKey: PermissionGuide.completedKey)

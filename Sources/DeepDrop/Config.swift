@@ -4,9 +4,9 @@ import Foundation
 /// All timing and visual constants in one place — tweak here to match the video.
 enum Config {
   // MARK: - Animation
-  static let menuAppearDuration: TimeInterval = 0.29
+  static let menuAppearDuration: TimeInterval = 0.17
   /// Dwell time before a hovered folder expands its submenu (s)
-  static let submenuDwellDelay: TimeInterval = 0.12
+  static let submenuDwellDelay: TimeInterval = 0.055
   /// Each level dismiss duration (s)
   static let dismissDuration: TimeInterval = 0.15
   /// Spring animation for placeholder row insertion
@@ -32,6 +32,6 @@ enum Config {
   /// Polling rate for Accessibility folder-under-cursor check (Hz)
   static let axPollHz: Int = 30
   /// Hover on origin folder before showing level-0 menu (s)
-  static let originHoverDelay: TimeInterval = 0.15
+  static let originHoverDelay: TimeInterval = 0.045
 
 }

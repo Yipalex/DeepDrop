@@ -2,6 +2,28 @@ import AppKit
 
 /// Coordinates are in screen points, with the origin at bottom left.
 enum LiquidGlass {
+  // NSVisualEffectView only consumes the alpha channel. Keep native pixel density.
+  static func mask(_ path: CGPath, size: CGSize, scale: CGFloat) -> NSImage {
+    if let context = CGContext(data: nil, width: Int(ceil(size.width * scale)),
+      height: Int(ceil(size.height * scale)), bitsPerComponent: 8, bytesPerRow: 0,
+      space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGImageAlphaInfo.alphaOnly.rawValue) {
+      context.scaleBy(x: scale, y: scale)
+      context.setFillColor(gray: 1, alpha: 1)
+      context.addPath(path)
+      context.fillPath()
+      if let alpha = context.makeImage() {
+        return NSImage(cgImage: alpha, size: size)
+      }
+    }
+    return NSImage(size: size, flipped: false) { _ in
+      guard let context = NSGraphicsContext.current?.cgContext else { return false }
+      context.addPath(path)
+      context.setFillColor(NSColor.white.cgColor)
+      context.fillPath()
+      return true
+    }
+  }
+
   static let gap: CGFloat = 14
   static let header: CGFloat = 28
 
@@ -84,15 +106,17 @@ enum LiquidGlass {
       width: width, height: h + (box.height - h) * k)
   }
 
-  static func outline(_ boxes: [CGRect], bridges: [CGRect], progress: CGFloat) -> CGPath {
-    var path: CGPath = CGMutablePath()
-    for box in boxes where box.width > 0 {
+  static func outline(_ boxes: [CGRect], bridges: [CGRect], progress: CGFloat,
+    prefix: CGPath? = nil) -> CGPath {
+    var path: CGPath = prefix ?? CGMutablePath()
+    for box in boxes.suffix(prefix == nil ? boxes.count : 1) where box.width > 0 {
       let radius = min(15, box.width / 2, box.height / 2)
       path = path.union(
         CGPath(roundedRect: box, cornerWidth: radius, cornerHeight: radius, transform: nil))
     }
     for (index, bridge) in bridges.enumerated() {
       let newest = index == bridges.count - 1 && bridges.count == boxes.count - 1
+      if prefix != nil && !newest { continue }
       if newest, progress < pull, let child = boxes.last {
         // Pull a rounded lip out of the selected row before revealing the child.
         let left = child.midX < bridge.midX
@@ -164,6 +188,11 @@ final class GlassBackdrop {
       $0.offsetBy(dx: -frame.minX, dy: -frame.minY)
     }
     let bridges = columns.compactMap { $0.bridge?.frame.offsetBy(dx: -frame.minX, dy: -frame.minY) }
+    // Only the newest panel and its neck change during an expansion.
+    let prefix = boxes.count > 2 && bridges.count == boxes.count - 1
+      ? LiquidGlass.outline(Array(boxes.dropLast()), bridges: Array(bridges.dropLast()), progress: 1)
+      : nil
+    let clip = CAShapeLayer()
     let start = CACurrentMediaTime()
     let animate = opening && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
     func drawFrame(_ elapsed: Double) {
@@ -174,23 +203,16 @@ final class GlassBackdrop {
         attached: last.bridge != nil)
       visible[visible.count - 1] = rect
       let progress = min(1, elapsed / Config.menuAppearDuration)
-      let path = LiquidGlass.outline(visible, bridges: bridges, progress: progress)
+      let path = LiquidGlass.outline(visible, bridges: bridges, progress: progress, prefix: prefix)
       CATransaction.begin()
       CATransaction.setDisableActions(true)
-      blur.maskImage = NSImage(size: frame.size, flipped: false) { _ in
-        guard let context = NSGraphicsContext.current?.cgContext else { return false }
-        context.addPath(path)
-        context.setFillColor(NSColor.white.cgColor)
-        context.fillPath()
-        return true
-      }
+      blur.maskImage = LiquidGlass.mask(path, size: frame.size, scale: window.backingScaleFactor)
       for layer in [rim, bevel] {
         layer.frame = blur.bounds
         layer.path = path
       }
       last.canvas.alphaValue = min(1, max(0, (progress - 0.13) * 1.8))
       if progress < 1 {
-        let clip = CAShapeLayer()
         clip.path = CGPath(rect: rect.offsetBy(dx: -box.minX, dy: -box.minY), transform: nil)
         last.canvas.layer?.mask = clip
       } else {

@@ -30,7 +30,7 @@ final class FolderCounts {
   }
   init() {
     queue.qualityOfService = .utility
-    queue.maxConcurrentOperationCount = 2
+    queue.maxConcurrentOperationCount = 1
     cache.countLimit = 256
   }
 
@@ -59,7 +59,10 @@ final class FolderCounts {
       }
       DispatchQueue.main.async { if !op.isCancelled { completion(count) } }
     }
-    queue.addOperation(op)
+    // Allow rapid passes over rows to cancel counts before any recursive I/O.
+    DispatchQueue.main.asyncAfter(deadline: .now() + Config.menuAppearDuration) { [weak self] in
+      if !op.isCancelled { self?.queue.addOperation(op) }
+    }
     return op
   }
 
@@ -99,15 +102,32 @@ final class FolderCounts {
     else { return nil }
     var count = 0
     let end = ProcessInfo.processInfo.systemUptime + 2
-    for case let item as URL in items {
-      guard !cancelled(), ProcessInfo.processInfo.systemUptime < end else { return nil }
-      guard let v = try? item.resourceValues(forKeys: keys) else { return nil }
-      if v.isSymbolicLink == true || v.isPackage == true { continue }
-      if v.isDirectory == true {
-        if v.isVolume == true || excludedRoots.contains(item.path) { return nil }
-      } else if v.isRegularFile == true {
-        count += 1
+    // Bound Foundation temporaries even for very large trees.
+    while !failed {
+      let finished = autoreleasepool { () -> Bool in
+        for _ in 0..<64 {
+          guard !cancelled(), ProcessInfo.processInfo.systemUptime < end else {
+            failed = true
+            return true
+          }
+          guard let item = items.nextObject() as? URL else { return true }
+          guard let v = try? item.resourceValues(forKeys: keys) else {
+            failed = true
+            return true
+          }
+          if v.isSymbolicLink == true || v.isPackage == true { continue }
+          if v.isDirectory == true {
+            if v.isVolume == true || excludedRoots.contains(item.path) {
+              failed = true
+              return true
+            }
+          } else if v.isRegularFile == true {
+            count += 1
+          }
+        }
+        return false
       }
+      if finished { break }
     }
     return failed || cancelled() ? nil : count
   }
