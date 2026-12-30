@@ -75,7 +75,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
       DispatchQueue.main.asyncAfter(deadline: .now() + 0.6 * Double(i + 1)) { [menu] in
         guard menu.session == id, let c = menu.columns.last else { return }
         let index = c.entries.firstIndex { $0.name == name } ?? 0
-        menu.track(CGPoint(x: c.panel.frame.midX, y: c.panel.frame.minY + c.rowRect(index).midY))
+        menu.track(CGPoint(x: c.panel.frame.midX, y: c.panel.frame.minY + c.entryRect(index).midY))
       }
     }
     DispatchQueue.main.asyncAfter(deadline: .now() + 3.1) { [menu] in

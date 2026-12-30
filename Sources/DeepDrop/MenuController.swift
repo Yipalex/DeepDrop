@@ -31,7 +31,7 @@ final class MenuController {
   }
   var session = 0
   var lastInside = Date()
-  var lastScroll = Date()
+  var lastScroll = Date.distantPast
   var crossVolume = false
   var busy = false
   var demo = false
@@ -40,8 +40,7 @@ final class MenuController {
   func browseTarget(at p: CGPoint) -> URL? {
     guard active, browsing else { return nil }
     if let c = columns.last(where: { $0.contains(p) }) {
-      guard c.canTarget(p) else { return nil }
-      return c.index(p).map { c.entries[$0].url(in: c.folder) } ?? c.folder
+      return c.destination(at: p)
     }
     return shield?.frame.contains(p) == true ? root : nil
   }
@@ -60,6 +59,7 @@ final class MenuController {
     notice.dismiss()
     active = true
     files = urls
+    lastScroll = .distantPast
     trace("begin \(urls.count)")
   }
   func clear() {
@@ -190,17 +190,26 @@ final class MenuController {
         if projectedY >= child.minY - 16 && projectedY <= child.maxY + 16 { return }
       }
     }
-    let step = p.y > f.maxY - LiquidGlass.header - 10 ? -1 : (p.y < f.minY + 10 ? 1 : 0)
+    let step = p.y <= c.listTop - 5 && p.y > c.listTop - 12 ? -1 : (p.y < f.minY + 12 ? 1 : 0)
     if step != 0, c.offset + step >= 0, c.offset + step + c.count <= c.entries.count,
       Date().timeIntervalSince(lastScroll) > 0.12
     {
       lastScroll = Date()
+      serial += 1
+      trim(k + 1)
       c.offset += step
       c.updateCounts()
       c.selected = nil
       c.rebuild()
     }
-    guard let i = c.index(p) else { return }
+    guard let i = c.index(p), c.entries[i].folder else {
+      if c.selected != nil || k + 1 < columns.count {
+        serial += 1
+        trim(k + 1)
+        c.highlight(nil)
+      }
+      return
+    }
     if c.selected == i {
       c.highlight(i)
       return
@@ -214,7 +223,7 @@ final class MenuController {
     let token = serial
     DispatchQueue.main.asyncAfter(deadline: .now() + Config.submenuDwellDelay) { [weak self, weak c] in
       guard let self, let c, self.active, self.serial == token, c.selected == i else { return }
-      let anchor = c.panel.convertToScreen(c.rowRect(i - c.offset).insetBy(dx: -4, dy: 0))
+      let anchor = c.panel.convertToScreen(c.entryRect(i).insetBy(dx: -4, dy: 0))
       self.load(
         c.entries[i].url(in: c.folder), anchor: anchor, left: c.left, screen: c.screen, depth: k + 1
       )
@@ -241,8 +250,8 @@ final class MenuController {
       !urls.isEmpty, urls.map({ $0.path }) == files.map({ $0.path }), var dest = root
     else { return false }
     if let c = columns.last(where: { $0.contains(p) }) {
-      guard c.canTarget(p) else { return false }
-      dest = c.index(p).map { c.entries[$0].url(in: c.folder) } ?? c.folder
+      guard let target = c.destination(at: p) else { return false }
+      dest = target
     }
     trace("drop \(dest.lastPathComponent) op=\(op.rawValue)")
     active = false
@@ -272,7 +281,10 @@ final class MenuController {
           return nil
         }
         if self.session == token {
-          if let first = good.first, let c = self.columns.last, c.folder.path == target.path {
+          if let first = good.first, let depth = self.columns.lastIndex(where: { $0.folder.path == target.path }) {
+            self.trim(depth + 1)
+            let c = self.columns[depth]
+            c.highlight(nil)
             c.confirm(
               first.output,
               name: good.count == 1 ? first.output.lastPathComponent : "\(good.count) 个项目")

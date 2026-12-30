@@ -31,7 +31,7 @@ func directory(_ u: URL, cancelled: () -> Bool = { false }) throws -> [Entry] {
       if folder {
         folders.append(
           Entry(name: item.lastPathComponent, folder: true, date: date))
-      } else if folders.isEmpty && (files.count < Config.maxVisibleRows || date > files.last!.date)
+      } else if files.count < Config.maxVisibleRows || date > files.last!.date
       {
         let pos = files.firstIndex { $0.date < date } ?? files.count
         files.insert(Entry(name: item.lastPathComponent, folder: false, date: date), at: pos)
@@ -45,6 +45,7 @@ func directory(_ u: URL, cancelled: () -> Bool = { false }) throws -> [Entry] {
       $0.name.localizedStandardCompare($1.name)
         == .orderedAscending
     }
+    folders.append(contentsOf: files)
     return folders
   }
   return files

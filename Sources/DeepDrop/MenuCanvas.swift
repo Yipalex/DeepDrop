@@ -92,7 +92,7 @@ final class MenuCanvas: NSView {
         withAttributes: attr)
     }
     if c.unavailable {
-      let message = (c.entries.isEmpty ? "未找到文件夹" : "正在查找…") as NSString
+      let message = (c.filteringMessage) as NSString
       let attr: [NSAttributedString.Key: Any] = [
         .font: NSFont.systemFont(ofSize: 12),
         .foregroundColor: NSColor.white.withAlphaComponent(0.75),
@@ -103,7 +103,7 @@ final class MenuCanvas: NSView {
         withAttributes: attr)
       return
     }
-    let extra = c.inserted ? 1 : 0
+    let extra = c.extraRows
     for slot in 0..<max(1, c.count + extra) {
       let r = c.rowRect(slot)
       guard dirtyRect.intersects(r) else { continue }
@@ -111,7 +111,7 @@ final class MenuCanvas: NSView {
       let first = slot == 0 && (extra == 1 || c.count == 0)
       let path = NSBezierPath(roundedRect: r.insetBy(dx: 0.75, dy: 0.75), xRadius: 6, yRadius: 6)
       if first && confirmation == nil {
-        if c.preview {
+        if c.preview && c.count == 0 {
           let text = "空文件夹" as NSString
           let attr: [NSAttributedString.Key: Any] = [
             .font: NSFont.systemFont(ofSize: 13), .foregroundColor: NSColor.lightGray,
@@ -123,6 +123,15 @@ final class MenuCanvas: NSView {
           NSColor.systemBlue.setStroke()
           path.lineWidth = 1.5
           path.stroke()
+          if !c.leaf {
+            let text = (c.preview ? "打开此文件夹" : "放入此文件夹") as NSString
+            let attr: [NSAttributedString.Key: Any] = [
+              .font: NSFont.systemFont(ofSize: 12, weight: .medium),
+              .foregroundColor: NSColor.white.withAlphaComponent(0.9),
+            ]
+            text.draw(at: CGPoint(x: r.midX - text.size(withAttributes: attr).width / 2,
+                                  y: r.midY - 8), withAttributes: attr)
+          }
         }
         continue
       }

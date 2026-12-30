@@ -98,8 +98,9 @@ final class Column {
     guard !unavailable else { return false }
     // When filtering under the pointer, the unused space is not a drop target.
     return query.isEmpty || !panel.frame.contains(point)
-      || point.y >= panel.frame.maxY - LiquidGlass.header - 10 - rh * CGFloat(count)
+      || point.y >= panel.frame.maxY - LiquidGlass.header - 10 - rh * CGFloat(count + extraRows)
   }
+  var filteringMessage: String { filtering != nil ? "正在查找…" : "未找到匹配项" }
   var unavailable: Bool { filtering != nil || (!leaf && entries.isEmpty) }
   var searchPanel: FolderSearchPanel? { leaf ? nil : panel as? FolderSearchPanel }
   let panel: NSPanel
@@ -117,6 +118,15 @@ final class Column {
   var dimmed = false
   var selected: Int?
   var inserted = false
+  var extraRows: Int { inserted ? 1 : 0 }
+  var listTop: CGFloat { panel.frame.maxY - LiquidGlass.header - rh * CGFloat(extraRows) }
+  func entryRect(_ index: Int) -> CGRect { rowRect(index - offset + extraRows) }
+  // File rows are informational. Only actual directories can be opened or receive a drop.
+  func destination(at point: CGPoint) -> URL? {
+    guard contains(point), canTarget(point) else { return nil }
+    guard let i = index(point), entries[i].folder else { return folder }
+    return entries[i].url(in: folder)
+  }
   let canvas = MenuCanvas()
   let preview: Bool
   var left: Bool
@@ -130,15 +140,18 @@ final class Column {
     allEntries = list
     entries = list
     self.screen = screen
-    count = min(Config.maxVisibleRows, list.count, max(1, Int((screen.height - 70) / rh)))
     let folders = list.first?.folder == true
+    // Reserve this row before showing the panel so targets never jump under the pointer.
+    let pinned = folders && (list.last?.folder == false || !manager.files.isEmpty)
+    inserted = pinned
+    count = min(Config.maxVisibleRows, list.count, max(1, Int((screen.height - 70) / rh) - (pinned ? 1 : 0)))
     let font = NSFont.systemFont(ofSize: Config.fontSize)
     let width =
       list.prefix(80).map {
         ($0.name as NSString).size(withAttributes: [.font: font]).width
       }.max() ?? 0
     let w = ceil(min(322, max(folders ? 224 : 246, width + (folders ? 106 : 110))))
-    let h = CGFloat(max(count, 1)) * rh + 10 + LiquidGlass.header
+    let h = CGFloat(max(count, 1) + (pinned ? 1 : 0)) * rh + 10 + LiquidGlass.header
     self.manager = manager
     anchorY = anchor.midY
     let first = manager.columns.isEmpty
@@ -168,12 +181,12 @@ final class Column {
     counting.forEach { $0.cancel() }
     counting.removeAll()
     guard !leaf, let manager else { return }
-    for (row, entry) in entries.dropFirst(offset).prefix(count).enumerated() where counts[entry.name] == nil {
+    for (row, entry) in entries.dropFirst(offset).prefix(count).enumerated() where entry.folder && counts[entry.name] == nil {
       counting.append(
         manager.counts.schedule(entry.url(in: folder)) { [weak self] value in
           guard let self else { return }
           self.counts[entry.name] = value
-          self.canvas.setNeedsDisplay(self.rowRect(row))
+          self.canvas.setNeedsDisplay(self.rowRect(row + self.extraRows))
         })
     }
   }
@@ -214,10 +227,10 @@ final class Column {
 
   private func apply(_ matches: [Entry]) {
     entries = matches
-    count = min(Config.maxVisibleRows, entries.count, max(1, Int((screen.height - 70) / rh)))
+    count = min(Config.maxVisibleRows, entries.count, max(1, Int((screen.height - 70) / rh) - extraRows))
     offset = 0
     var frame = originalBox
-    frame.size.height = CGFloat(max(count, 1)) * rh + 10 + LiquidGlass.header
+    frame.size.height = CGFloat(max(count, 1) + extraRows) * rh + 10 + LiquidGlass.header
     frame.origin.y = min(originalBox.maxY - frame.height, anchorY - rh / 2 - 5)
     let pointer = NSEvent.mouseLocation
     if originalBox.contains(pointer) && !frame.contains(pointer) { frame = originalBox }
@@ -234,19 +247,18 @@ final class Column {
       height: rh)
   }
   func index(_ p: CGPoint) -> Int? {
-    guard !leaf, canTarget(p), panel.frame.contains(p), p.y <= panel.frame.maxY - LiquidGlass.header
-    else {
-      return nil
-    }
-    return max(0, min(count - 1, Int((panel.frame.maxY - p.y - LiquidGlass.header - 5) / rh)))
-      + offset
+    guard !leaf, count > 0, canTarget(p), panel.frame.contains(p), p.y <= listTop - 5
+    else { return nil }
+    let row = Int((listTop - 5 - p.y) / rh)
+    guard row >= 0, row < count else { return nil }
+    return row + offset
   }
   func highlight(_ index: Int?, dim: Bool = false) {
     if selected == index && dimmed == dim { return }
     let old = selected
     dimmed = dim
     selected = index
-    for i in [old, index].compactMap({ $0 }) { canvas.setNeedsDisplay(rowRect(i - offset)) }
+    for i in [old, index].compactMap({ $0 }) { canvas.setNeedsDisplay(entryRect(i)) }
   }
   func rebuild() { canvas.needsDisplay = true }
   func insert() {
